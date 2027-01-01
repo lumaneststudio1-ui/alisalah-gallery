@@ -9,15 +9,31 @@ import com.alisalah.gallery.data.PhotoItem
 
 fun sharePhotos(context: Context, items: List<PhotoItem>) {
     if (items.isEmpty()) return
+    val shareable = items.filterNot { it.isRootFile }
+    if (shareable.isEmpty()) {
+        Toast.makeText(
+            context,
+            "صور وضع الروت لا يمكن مشاركتها مباشرة — احفظ الصورة ضمن المعرض أولاً",
+            Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+    if (shareable.size != items.size) {
+        Toast.makeText(
+            context,
+            "تم استثناء صور وضع الروت من المشاركة",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
     runCatching {
-        val uris = ArrayList<Uri>(items.size)
-        items.forEach { uris.add(Uri.parse(it.uri)) }
+        val uris = ArrayList<Uri>(shareable.size)
+        shareable.forEach { uris.add(Uri.parse(it.uri)) }
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
-                type = items.first().mimeType.ifBlank { "image/*" }
+                type = shareable.first().mimeType.ifBlank { "image/*" }
                 putExtra(Intent.EXTRA_STREAM, uris.first())
-                putExtra(Intent.EXTRA_SUBJECT, items.first().displayName)
-                clipData = ClipData.newRawUri(items.first().displayName, uris.first())
+                putExtra(Intent.EXTRA_SUBJECT, shareable.first().displayName)
+                clipData = ClipData.newRawUri(shareable.first().displayName, uris.first())
             }
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
@@ -30,7 +46,7 @@ fun sharePhotos(context: Context, items: List<PhotoItem>) {
             }
         }
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val chooser = Intent.createChooser(intent, "مشاركة ${items.size} صورة")
+        val chooser = Intent.createChooser(intent, "مشاركة ${shareable.size} صورة")
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(chooser)
     }.onFailure {

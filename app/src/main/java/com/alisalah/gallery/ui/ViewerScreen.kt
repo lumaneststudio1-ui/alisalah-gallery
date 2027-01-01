@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
@@ -82,6 +83,8 @@ import androidx.compose.ui.unit.sp
 import com.alisalah.gallery.data.GalleryLogic
 import com.alisalah.gallery.data.PhotoItem
 import com.alisalah.gallery.image.FullImageLoader
+import com.alisalah.gallery.root.RootMediaCache
+import com.alisalah.gallery.root.RootShell
 import com.alisalah.gallery.sharePhotos
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -95,7 +98,8 @@ fun ViewerScreen(
     favorites: Set<String>,
     onClose: () -> Unit,
     onToggleFavorite: (PhotoItem) -> Unit,
-    onPhotoDeleted: (PhotoItem) -> Unit
+    onPhotoDeleted: (PhotoItem) -> Unit,
+    onPhotoSaved: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -106,6 +110,7 @@ fun ViewerScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<PhotoItem?>(null) }
+    var editTarget by remember { mutableStateOf<PhotoItem?>(null) }
     var slideshow by remember { mutableStateOf(false) }
 
     val currentPhoto = photos.getOrNull(pagerState.currentPage.coerceIn(0, (photos.size - 1).coerceAtLeast(0)))
@@ -138,6 +143,21 @@ fun ViewerScreen(
     }
 
     val requestDelete: (PhotoItem) -> Unit = { photo ->
+        if (photo.isRootFile) {
+            scope.launch {
+                val path = photo.rootPath
+                val ok = withContext(Dispatchers.IO) {
+                    if (path != null) RootShell.deleteFile(path) else false
+                }
+                if (ok) {
+                    path?.let { runCatching { RootMediaCache.remove(context, it) } }
+                    FullImageLoader.evict(photo.id)
+                    onPhotoDeleted(photo)
+                } else {
+                    Toast.makeText(context, "تعذر حذف الصورة", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
         val uri = Uri.parse(photo.uri)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
@@ -158,6 +178,7 @@ fun ViewerScreen(
                     Toast.makeText(context, "تعذر حذف الصورة", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
         }
     }
 
@@ -212,12 +233,14 @@ fun ViewerScreen(
                         tint = if (isFav) Color(0xFFFF5A78) else Color.White,
                         onClick = { onToggleFavorite(photo) }
                     )
-                    Spacer(Modifier.width(4.dp))
-                    OverlayIconButton(
-                        icon = Icons.Default.Share,
-                        contentDescription = "مشاركة",
-                        onClick = { sharePhotos(context, listOf(photo)) }
-                    )
+                    if (!photo.isRootFile) {
+                        Spacer(Modifier.width(4.dp))
+                        OverlayIconButton(
+                            icon = Icons.Default.Share,
+                            contentDescription = "مشاركة",
+                            onClick = { sharePhotos(context, listOf(photo)) }
+                        )
+                    }
                     Spacer(Modifier.width(4.dp))
                     Box {
                         OverlayIconButton(
@@ -243,6 +266,10 @@ fun ViewerScreen(
                             DarkMenuItem("معلومات", Icons.Default.Info) {
                                 menuOpen = false
                                 infoOpen = true
+                            }
+                            DarkMenuItem("تعديل", Icons.Default.Edit) {
+                                menuOpen = false
+                                editTarget = photo
                             }
                             DarkMenuItem("حذف", Icons.Default.DeleteOutline, tint = Color(0xFFFF453A)) {
                                 menuOpen = false
@@ -297,6 +324,15 @@ fun ViewerScreen(
                     Text("حسناً", fontWeight = FontWeight.Bold)
                 }
             }
+        )
+    }
+
+    val editing = editTarget
+    if (editing != null) {
+        EditorScreen(
+            photo = editing,
+            onClose = { editTarget = null },
+            onSaved = onPhotoSaved
         )
     }
 

@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -90,6 +91,8 @@ import com.alisalah.gallery.data.GalleryLogic
 import com.alisalah.gallery.data.PhotoItem
 import com.alisalah.gallery.data.SortMode
 import com.alisalah.gallery.image.ThumbnailLoader
+import com.alisalah.gallery.root.RootMediaCache
+import com.alisalah.gallery.root.RootShell
 import com.alisalah.gallery.sharePhotos
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -98,7 +101,8 @@ import kotlinx.coroutines.withContext
 private enum class GalleryTab(val labelAr: String) {
     PHOTOS("الصور"),
     ALBUMS("الألبومات"),
-    FAVORITES("المفضلة")
+    FAVORITES("المفضلة"),
+    ANALYZE("تحليل")
 }
 
 private fun filterPhotos(list: List<PhotoItem>, query: String): List<PhotoItem> {
@@ -128,6 +132,7 @@ fun GalleryScreen(
     onExit: () -> Unit
 ) {
     val state by viewModel.state.collectAsState()
+    val analysis by viewModel.analysis.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -149,6 +154,14 @@ fun GalleryScreen(
 
     LaunchedEffect(Unit) {
         ThumbnailLoader.trimDisk(context)
+    }
+
+    LaunchedEffect(selectedTab, activeAlbumId, state.photos.size) {
+        if (selectedTab == GalleryTab.ANALYZE && activeAlbumId == null &&
+            analysis is AnalysisState.Idle && state.photos.isNotEmpty()
+        ) {
+            viewModel.startAnalysis()
+        }
     }
 
     val deleteLauncher = rememberLauncherForActivityResult(
@@ -173,30 +186,64 @@ fun GalleryScreen(
 
     val performDelete: (List<PhotoItem>) -> Unit = { items ->
         if (items.isNotEmpty()) {
-            val uris = items.map { Uri.parse(it.uri) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching {
-                    val pi = MediaStore.createDeleteRequest(context.contentResolver, uris)
-                    pendingDeleteIds = items.map { it.id }.toSet()
-                    deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                }.onFailure {
-                    Toast.makeText(context, "تعذر حذف الصور", Toast.LENGTH_SHORT).show()
-                }
-            } else {
+            val rootItems = items.filter { it.isRootFile }
+            val mediaItems = items.filterNot { it.isRootFile }
+            if (rootItems.isNotEmpty()) {
                 scope.launch {
-                    val ids = withContext(Dispatchers.IO) {
-                        items.filter { item ->
-                            runCatching {
-                                context.contentResolver.delete(Uri.parse(item.uri), null, null) > 0
-                            }.getOrDefault(false)
+                    val deleted = withContext(Dispatchers.IO) {
+                        rootItems.filter { item ->
+                            val path = item.rootPath
+                            val ok = path != null && RootShell.deleteFile(path)
+                            if (ok && path != null) {
+                                runCatching { RootMediaCache.remove(context, path) }
+                            }
+                            ok
                         }.map { it.id }.toSet()
                     }
-                    if (ids.isNotEmpty()) {
-                        viewModel.removePhotosLocally(ids)
+                    if (deleted.isNotEmpty()) {
+                        viewModel.removePhotosLocally(deleted)
                         viewModel.refresh(force = true)
-                        selection = selection - ids
-                    } else {
+                        selection = selection - deleted
+                        if (viewerOpen) {
+                            viewerList = viewerList.filterNot { it.id in deleted }
+                            if (viewerList.isEmpty()) {
+                                viewerOpen = false
+                            } else {
+                                viewerIndex = viewerIndex.coerceAtMost(viewerList.lastIndex)
+                            }
+                        }
+                    }
+                    if (deleted.size < rootItems.size) {
+                        Toast.makeText(context, "تعذر حذف بعض الملفات", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            if (mediaItems.isNotEmpty()) {
+                val uris = mediaItems.map { Uri.parse(it.uri) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching {
+                        val pi = MediaStore.createDeleteRequest(context.contentResolver, uris)
+                        pendingDeleteIds = mediaItems.map { it.id }.toSet()
+                        deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                    }.onFailure {
                         Toast.makeText(context, "تعذر حذف الصور", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    scope.launch {
+                        val ids = withContext(Dispatchers.IO) {
+                            mediaItems.filter { item ->
+                                runCatching {
+                                    context.contentResolver.delete(Uri.parse(item.uri), null, null) > 0
+                                }.getOrDefault(false)
+                            }.map { it.id }.toSet()
+                        }
+                        if (ids.isNotEmpty()) {
+                            viewModel.removePhotosLocally(ids)
+                            viewModel.refresh(force = true)
+                            selection = selection - ids
+                        } else {
+                            Toast.makeText(context, "تعذر حذف الصور", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -323,11 +370,19 @@ fun GalleryScreen(
                             GalleryTab.PHOTOS -> "الصور"
                             GalleryTab.ALBUMS -> "الألبومات"
                             GalleryTab.FAVORITES -> "المفضلة"
+                            GalleryTab.ANALYZE -> "تحليل الصور"
                         },
                         subtitle = when (selectedTab) {
                             GalleryTab.PHOTOS -> "${timelinePhotos.size} صورة"
                             GalleryTab.ALBUMS -> "${state.albums.size} ألبوم"
                             GalleryTab.FAVORITES -> "${favoriteFiltered.size} صورة"
+                            GalleryTab.ANALYZE -> when (val a = analysis) {
+                                is AnalysisState.Running -> a.stage
+                                is AnalysisState.Done ->
+                                    "${a.scannedCount} صورة • ${a.groups.size} مجموعة • ${a.faceCount} وجه"
+                                is AnalysisState.Error -> "تعذر التحليل"
+                                AnalysisState.Idle -> "الصور المتشابهة والوجوه"
+                            }
                         },
                         searchOpen = searchOpen,
                         searchQuery = searchQuery,
@@ -343,8 +398,9 @@ fun GalleryScreen(
                             viewModel.updateSort(mode)
                             sortMenuOpen = false
                         },
-                        showSort = selectedTab != GalleryTab.ALBUMS,
-                        showColumns = true,
+                        showSort = selectedTab != GalleryTab.ALBUMS && selectedTab != GalleryTab.ANALYZE,
+                        showColumns = selectedTab != GalleryTab.ANALYZE,
+                        showSearch = selectedTab != GalleryTab.ANALYZE,
                         onCycleColumns = {
                             if (selectedTab == GalleryTab.ALBUMS) {
                                 viewModel.setAlbumColumns(GalleryLogic.nextAlbumColumns(state.albumColumns))
@@ -453,6 +509,16 @@ fun GalleryScreen(
                             }
                         }
 
+                        selectedTab == GalleryTab.ANALYZE -> {
+                            AnalyzeScreen(
+                                analysis = analysis,
+                                onStart = { viewModel.startAnalysis() },
+                                onCancel = { viewModel.cancelAnalysis() },
+                                onOpen = { list, index -> openViewer(list, index) },
+                                onDelete = { items -> if (items.isNotEmpty()) deleteConfirm = items }
+                            )
+                        }
+
                         else -> {
                             if (timelinePhotos.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -504,7 +570,8 @@ fun GalleryScreen(
                     viewModel.removePhotosLocally(setOf(photo.id))
                     viewModel.refresh(force = true)
                     if (viewerList.isEmpty()) viewerOpen = false
-                }
+                },
+                onPhotoSaved = { viewModel.refresh(force = true) }
             )
         }
     }
@@ -564,6 +631,7 @@ private fun RootTopBar(
     onSortMode: (SortMode) -> Unit,
     showSort: Boolean,
     showColumns: Boolean,
+    showSearch: Boolean = true,
     onCycleColumns: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -688,12 +756,14 @@ private fun RootTopBar(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                OneUiIconButton(
-                    icon = Icons.Default.Search,
-                    contentDescription = "بحث",
-                    onClick = onToggleSearch
-                )
-                Spacer(Modifier.width(8.dp))
+                if (showSearch) {
+                    OneUiIconButton(
+                        icon = Icons.Default.Search,
+                        contentDescription = "بحث",
+                        onClick = onToggleSearch
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 OneUiIconButton(
                     icon = Icons.Default.Settings,
                     contentDescription = "الإعدادات",
@@ -869,6 +939,13 @@ private fun GalleryBottomBar(
                 icon = Icons.Default.Favorite,
                 selected = selectedTab == GalleryTab.FAVORITES,
                 onClick = { onSelectTab(GalleryTab.FAVORITES) },
+                modifier = Modifier.weight(1f)
+            )
+            BottomTabItem(
+                label = GalleryTab.ANALYZE.labelAr,
+                icon = Icons.Default.AutoAwesome,
+                selected = selectedTab == GalleryTab.ANALYZE,
+                onClick = { onSelectTab(GalleryTab.ANALYZE) },
                 modifier = Modifier.weight(1f)
             )
         }

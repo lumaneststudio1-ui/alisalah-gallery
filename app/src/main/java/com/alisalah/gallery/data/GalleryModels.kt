@@ -17,6 +17,12 @@ data class PhotoItem(
     val relativePath: String,
     val mimeType: String
 ) {
+    /** صورة تم اكتشافها عبر الروت في مكان لا يصل إليه MediaStore. */
+    val isRootFile: Boolean get() = uri.startsWith(ROOT_URI_PREFIX)
+
+    /** مسار الملف الحقيقي لصور الروت فقط. */
+    val rootPath: String? get() = if (isRootFile) uri.removePrefix(ROOT_URI_PREFIX) else null
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("uri", uri)
@@ -33,6 +39,8 @@ data class PhotoItem(
     }
 
     companion object {
+        const val ROOT_URI_PREFIX = "rootfile://"
+
         fun fromJson(o: JSONObject): PhotoItem? = runCatching {
             PhotoItem(
                 id = o.getLong("id"),

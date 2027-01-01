@@ -15,7 +15,15 @@ import java.io.File
  */
 class MediaRepository(private val context: Context) {
 
-    suspend fun scanImages(): List<PhotoItem> = withContext(Dispatchers.IO) {
+    /** يمسح صور MediaStore، ويضيف صور الأماكن المحجوبة عبر الروت عند تفعيل الوضع. */
+    suspend fun scanImages(rootEnabled: Boolean = false): List<PhotoItem> {
+        val media = scanMediaStoreImages()
+        if (!rootEnabled) return media
+        val root = runCatching { RootImageScanner.scan() }.getOrDefault(emptyList())
+        return media + root
+    }
+
+    private suspend fun scanMediaStoreImages(): List<PhotoItem> = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val collection: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)

@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.LruCache
 import android.util.Size
 import com.alisalah.gallery.data.PhotoItem
+import com.alisalah.gallery.root.RootMediaCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,12 +68,60 @@ object ThumbnailLoader {
             runCatching { diskFile.delete() }
         }
 
-        val bmp = loadFromResolver(app, item, sizePx)
+        val bmp = if (item.isRootFile) {
+            loadFromRoot(app, item, sizePx)
+        } else {
+            loadFromResolver(app, item, sizePx)
+        }
         if (bmp != null) {
             memory.put(cacheKey, bmp)
             diskScope.launch { writeDisk(diskFile, bmp) }
         }
         bmp
+    }
+
+    private suspend fun loadFromRoot(context: Context, item: PhotoItem, sizePx: Int): Bitmap? {
+        val path = item.rootPath ?: return null
+        val file = RootMediaCache.preparePath(context, path, item.sizeBytes) ?: return null
+        return decodeFileSampled(file, sizePx)
+    }
+
+    private fun decodeFileSampled(file: File, reqSize: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= reqSize && bounds.outHeight / (sample * 2) >= reqSize) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        rotateByOrientation(decoded, orientation)
+    }.getOrNull()
+
+    private fun rotateByOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        return runCatching {
+            if (orientation == ExifInterface.ORIENTATION_NORMAL) return bitmap
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                else -> return bitmap
+            }
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }.getOrDefault(bitmap)
     }
 
     private fun loadFromResolver(context: Context, item: PhotoItem, sizePx: Int): Bitmap? {
@@ -148,6 +197,7 @@ object ThumbnailLoader {
         runCatching {
             memory.evictAll()
             dir(context).listFiles()?.forEach { it.delete() }
+            RootMediaCache.clear(context)
         }
     }
 

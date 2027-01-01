@@ -41,7 +41,14 @@ class GalleryPrefs(context: Context) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
     }
 
+    fun rootEnabled(): Boolean = prefs.getBoolean(KEY_ROOT, false)
+
+    fun setRootEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ROOT, enabled).apply()
+    }
+
     private companion object {
+        const val KEY_ROOT = "root_enabled"
         const val KEY_FAVORITES = "favorites"
         const val KEY_SORT = "sort_mode"
         const val KEY_COLUMNS = "columns"

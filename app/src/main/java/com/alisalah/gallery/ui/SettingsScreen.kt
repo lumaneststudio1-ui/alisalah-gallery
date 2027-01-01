@@ -24,14 +24,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -50,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.alisalah.gallery.BuildConfig
 import com.alisalah.gallery.data.ThemeMode
 import com.alisalah.gallery.image.ThumbnailLoader
+import com.alisalah.gallery.root.RootShell
 import kotlinx.coroutines.launch
 
 @Composable
@@ -61,6 +66,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var clearing by remember { mutableStateOf(false) }
+    var rootBusy by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -140,6 +146,105 @@ fun SettingsScreen(
                         onSelect = { viewModel.setAlbumColumns(it) }
                     )
                 }
+            }
+
+            SettingSectionTitle("وضع الروت (اختياري)")
+            SettingsCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (rootBusy) "جارٍ التحقق من صلاحية الروت..." else "تفعيل وضع الروت",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            "عرض صور Android/data وobb والمجلدات المخفية وحذفها مباشرة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = state.rootEnabled,
+                        enabled = !rootBusy,
+                        onCheckedChange = { enable ->
+                            if (!rootBusy) {
+                                if (!enable) {
+                                    viewModel.setRootEnabled(false)
+                                    Toast.makeText(context, "تم إيقاف وضع الروت", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    rootBusy = true
+                                    scope.launch {
+                                        val granted = RootShell.requestRoot()
+                                        rootBusy = false
+                                        if (granted) {
+                                            viewModel.setRootEnabled(true)
+                                            Toast.makeText(
+                                                context,
+                                                "تم تفعيل وضع الروت — جارٍ فحص الصور",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                "تعذّر الحصول على صلاحية الروت — سيبقى الوضع العادي",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                }
+                if (state.rootEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "وضع الروت مُفعّل — الصور المخفية تظهر الآن ضمن «الصور» و«الألبومات»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Text(
+                    "يتطلب صلاحية Root. وعند رفضها يعمل التطبيق تلقائياً بالوضع العادي دون أي مشاكل. صور الروت لا يمكن مشاركتها مباشرة.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                )
             }
 
             SettingSectionTitle("التخزين")
