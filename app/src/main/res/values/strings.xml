@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">معرضي</string>
+    <string name="pdf_viewer_label">قارئ PDF — معرضي</string>
+    <string name="open_pdf_label">فتح PDF</string>
+</resources>
