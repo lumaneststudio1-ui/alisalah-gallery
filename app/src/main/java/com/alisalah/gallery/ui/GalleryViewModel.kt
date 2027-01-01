@@ -362,7 +362,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
                 _analysis.value = AnalysisState.Running("تحليل الصور...", 0, missing.size)
-                val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
                 val semaphore = Semaphore(workers)
                 val progress = AtomicInteger(0)
                 val lastSaveAt = AtomicLong(System.currentTimeMillis())
@@ -373,7 +373,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         launch {
                             semaphore.withPermit {
                                 val photo = photos[idx]
-                                val result = PhotoAnalyzer.analyze(app, photo, idx)
+                                val result = PhotoAnalyzer.analyze(app, photo, idx, GalleryLogic.shouldDetectFaces(photo))
                                 val entry = if (result == null) {
                                     CachedPhotoAnalysis(false, 0L, 0, 0, 0, 0f, emptyList())
                                 } else {

@@ -115,6 +115,13 @@ object GalleryLogic {
     fun filterByCategory(photos: List<PhotoItem>, category: SmartCategory): List<PhotoItem> =
         if (category == SmartCategory.ALL) photos else photos.filter { matchesCategory(it, category) }
 
+    /** اكتشاف الوجوه يُتخطّى في لقطات الشاشة والصور الصغيرة جداً لتسريع التحليل. */
+    fun shouldDetectFaces(photo: PhotoItem): Boolean {
+        if (matchesCategory(photo, SmartCategory.SCREENSHOTS)) return false
+        if (photo.width in 1..199 || photo.height in 1..199) return false
+        return true
+    }
+
     /** يبني «القصص»: يجمع صور كل يوم فيها ٣ صور فأكثر، الأحدث أولاً، وبحد أقصى معيّن. */
     fun buildStories(
         photos: List<PhotoItem>,

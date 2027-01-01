@@ -22,15 +22,25 @@ data class PhotoAnalysisResult(
  * يُحمّل المصغّر مرة واحدة (480px) ويُستخدم للبصمة وللوجوه معاً لتسريع التحليل.
  */
 object PhotoAnalyzer {
-    private const val THUMB_SIZE = 480
+    // حجم مصغّر البصمة سريع جداً، ومصغّر الوجوه أكبر قليلاً لدقة أفضل.
+    private const val FINGERPRINT_SIZE = 192
+    private const val FACE_SIZE = 384
     private const val MAX_FACES = 8
 
-    suspend fun analyze(context: Context, photo: PhotoItem, index: Int): PhotoAnalysisResult? =
+    suspend fun analyze(
+        context: Context,
+        photo: PhotoItem,
+        index: Int,
+        detectFaces: Boolean = true
+    ): PhotoAnalysisResult? =
         withContext(Dispatchers.Default) {
-            val bmp = ThumbnailLoader.loadTransient(context, photo, THUMB_SIZE)
+            val thumbSize = if (detectFaces) FACE_SIZE else FINGERPRINT_SIZE
+            val bmp = ThumbnailLoader.loadTransient(context, photo, thumbSize)
                 ?: return@withContext null
             val fingerprint = runCatching { fingerprintOf(bmp, photo, index) }.getOrNull()
-            val faces = runCatching { detectFacesIn(bmp) }.getOrDefault(emptyList())
+            val faces = if (detectFaces) {
+                runCatching { detectFacesIn(bmp) }.getOrDefault(emptyList())
+            } else emptyList()
             PhotoAnalysisResult(fingerprint, faces)
         }
 
@@ -79,8 +89,8 @@ object PhotoAnalyzer {
     private fun detectFacesIn(bmp: Bitmap): List<FaceBox> {
         val longest = maxOf(bmp.width, bmp.height)
         if (longest <= 1) return emptyList()
-        val work = if (longest > THUMB_SIZE) {
-            val scale = THUMB_SIZE.toFloat() / longest.toFloat()
+        val work = if (longest > FACE_SIZE) {
+            val scale = FACE_SIZE.toFloat() / longest.toFloat()
             Bitmap.createScaledBitmap(
                 bmp,
                 (bmp.width * scale).toInt().coerceAtLeast(1),

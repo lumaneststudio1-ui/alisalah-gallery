@@ -11,8 +11,8 @@ android {
         applicationId = "com.alisalah.gallery"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.3.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

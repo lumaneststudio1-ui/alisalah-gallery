@@ -98,6 +98,16 @@ class FeatureLogicTest {
     }
 
     @Test
+    fun shouldDetectFaces_skipsScreenshotsAndTinyImages() {
+        val camera = photo(1, bucket = "Camera", path = "DCIM/Camera/")
+        val screenshot = photo(2, name = "Screenshot_1.png", bucket = "Screenshots", path = "Pictures/Screenshots/")
+        val tiny = photo(3, bucket = "Camera", path = "DCIM/Camera/").copy(width = 120, height = 120)
+        assertTrue(GalleryLogic.shouldDetectFaces(camera))
+        assertFalse(GalleryLogic.shouldDetectFaces(screenshot))
+        assertFalse(GalleryLogic.shouldDetectFaces(tiny))
+    }
+
+    @Test
     fun buildStories_ignoresUndatedAndEmptyPhotos() {
         val undated = listOf(
             photo(1, dateMs = 0L),
