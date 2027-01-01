@@ -193,7 +193,7 @@ private suspend fun PointerInputScope.detectLongPressDragSelect(
     state: GridDragState,
     photoForId: (Long) -> PhotoItem?,
     onLongPress: (PhotoItem) -> Unit,
-    onDragOver: (PhotoItem) -> Unit
+    onDragOver: (anchorId: Long, currentId: Long) -> Unit
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -219,6 +219,7 @@ private suspend fun PointerInputScope.detectLongPressDragSelect(
         if (early) return@awaitEachGesture
 
         onLongPress(hitPhoto)
+        val anchorId = hitPhoto.id
         var lastId: Long? = hitPhoto.id
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -232,7 +233,7 @@ private suspend fun PointerInputScope.detectLongPressDragSelect(
             val id = state.bounds.entries.firstOrNull { it.value.contains(root) }?.key ?: continue
             if (id != lastId) {
                 lastId = id
-                photoForId(id)?.let(onDragOver)
+                onDragOver(anchorId, id)
             }
         }
     }
@@ -313,16 +314,24 @@ fun PhotoGrid(
     onOpen: (Int) -> Unit,
     onToggleSelect: (PhotoItem) -> Unit,
     onLongPressSelect: (PhotoItem) -> Unit,
-    onDragSelect: (PhotoItem) -> Unit,
+    onDragRange: (List<Long>) -> Unit,
     onStepColumns: (Int) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 12.dp)
 ) {
     val dragState = remember { GridDragState() }
     val photoById = remember(photos) { photos.associateBy { it.id } }
+    val photoIds = remember(photos) { photos.map { it.id } }
+    val indexById = remember(photos) {
+        val map = HashMap<Long, Int>(photos.size)
+        photos.forEachIndexed { index, photo -> map[photo.id] = index }
+        map
+    }
     val photoByIdState = rememberUpdatedState(photoById)
+    val photoIdsState = rememberUpdatedState(photoIds)
+    val indexByIdState = rememberUpdatedState(indexById)
     val longPressState = rememberUpdatedState(onLongPressSelect)
-    val dragSelectState = rememberUpdatedState(onDragSelect)
+    val dragRangeState = rememberUpdatedState(onDragRange)
     val stepColumnsState = rememberUpdatedState(onStepColumns)
 
     Box(
@@ -333,7 +342,15 @@ fun PhotoGrid(
                     state = dragState,
                     photoForId = { photoByIdState.value[it] },
                     onLongPress = { longPressState.value(it) },
-                    onDragOver = { dragSelectState.value(it) }
+                    onDragOver = { anchorId, currentId ->
+                        val a = indexByIdState.value[anchorId]
+                        val b = indexByIdState.value[currentId]
+                        if (a != null && b != null) {
+                            val lo = minOf(a, b)
+                            val hi = maxOf(a, b)
+                            dragRangeState.value(photoIdsState.value.subList(lo, hi + 1))
+                        }
+                    }
                 )
             }
             .pointerInput(Unit) {

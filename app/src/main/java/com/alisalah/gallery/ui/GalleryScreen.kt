@@ -136,6 +136,7 @@ fun GalleryScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selection by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var dragBaseSelection by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var activeAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
@@ -269,14 +270,15 @@ fun GalleryScreen(
             val toggleSelect: (PhotoItem) -> Unit = { photo ->
                 selection = if (photo.id in selection) selection - photo.id else selection + photo.id
             }
-            val addToSelection: (PhotoItem) -> Unit = { photo ->
-                if (photo.id !in selection) selection = selection + photo.id
-            }
             val longPressSelect: (PhotoItem) -> Unit = { photo ->
                 if (selection.isEmpty()) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
-                addToSelection(photo)
+                dragBaseSelection = selection
+                if (photo.id !in selection) selection = selection + photo.id
+            }
+            val applyDragRange: (List<Long>) -> Unit = { rangeIds ->
+                selection = dragBaseSelection + rangeIds
             }
             val stepPhotoColumns: (Int) -> Unit = { delta ->
                 viewModel.setColumns(GalleryLogic.clampColumns(state.columns + delta))
@@ -398,7 +400,7 @@ fun GalleryScreen(
                                     onOpen = { index -> openViewer(albumPhotos, index) },
                                     onToggleSelect = toggleSelect,
                                     onLongPressSelect = longPressSelect,
-                                    onDragSelect = addToSelection,
+                                    onDragRange = applyDragRange,
                                     onStepColumns = stepPhotoColumns,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -443,7 +445,7 @@ fun GalleryScreen(
                                     onOpen = { index -> openViewer(favoriteFiltered, index) },
                                     onToggleSelect = toggleSelect,
                                     onLongPressSelect = longPressSelect,
-                                    onDragSelect = addToSelection,
+                                    onDragRange = applyDragRange,
                                     onStepColumns = stepPhotoColumns,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -471,7 +473,7 @@ fun GalleryScreen(
                                     onOpen = { index -> openViewer(timelinePhotos, index) },
                                     onToggleSelect = toggleSelect,
                                     onLongPressSelect = longPressSelect,
-                                    onDragSelect = addToSelection,
+                                    onDragRange = applyDragRange,
                                     onStepColumns = stepPhotoColumns,
                                     modifier = Modifier.fillMaxSize()
                                 )
