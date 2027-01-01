@@ -10,6 +10,7 @@ import com.alisalah.gallery.data.MediaCache
 import com.alisalah.gallery.data.MediaRepository
 import com.alisalah.gallery.data.PhotoItem
 import com.alisalah.gallery.data.SortMode
+import com.alisalah.gallery.data.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +26,9 @@ data class GalleryUiState(
     val albums: List<Album> = emptyList(),
     val favorites: Set<String> = emptySet(),
     val sortMode: SortMode = SortMode.NEWEST,
-    val columns: Int = 3
+    val columns: Int = 3,
+    val albumColumns: Int = 2,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM
 )
 
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
@@ -37,7 +40,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         GalleryUiState(
             favorites = prefs.favorites(),
             sortMode = prefs.sortMode(),
-            columns = prefs.columns()
+            columns = prefs.columns(),
+            albumColumns = prefs.albumColumns(),
+            themeMode = prefs.themeMode()
         )
     )
     val state: StateFlow<GalleryUiState> = _state.asStateFlow()
@@ -100,6 +105,17 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val c = GalleryLogic.clampColumns(columns)
         prefs.setColumns(c)
         _state.update { it.copy(columns = c) }
+    }
+
+    fun setAlbumColumns(columns: Int) {
+        val c = GalleryLogic.clampAlbumColumns(columns)
+        prefs.setAlbumColumns(c)
+        _state.update { it.copy(albumColumns = c) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.setThemeMode(mode)
+        _state.update { it.copy(themeMode = mode) }
     }
 
     fun toggleFavorite(photoId: Long) {

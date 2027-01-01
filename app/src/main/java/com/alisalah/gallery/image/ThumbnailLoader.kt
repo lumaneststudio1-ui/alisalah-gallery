@@ -143,6 +143,14 @@ object ThumbnailLoader {
         }
     }
 
+    /** مسح كاش المصغّرات من الذاكرة والقرص (لا يحذف الصور الأصلية). */
+    suspend fun clearDisk(context: Context) = withContext(Dispatchers.IO) {
+        runCatching {
+            memory.evictAll()
+            dir(context).listFiles()?.forEach { it.delete() }
+        }
+    }
+
     /** تنظيف دوري لكاش المصغّرات القديم/الزائد. */
     suspend fun trimDisk(context: Context) = withContext(Dispatchers.IO) {
         runCatching {

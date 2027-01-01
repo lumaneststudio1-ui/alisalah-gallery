@@ -58,6 +58,17 @@ class GalleryLogicTest {
     }
 
     @Test
+    fun albumColumns_clampedBetweenTwoAndFourAndCycle() {
+        assertEquals(2, GalleryLogic.clampAlbumColumns(1))
+        assertEquals(2, GalleryLogic.clampAlbumColumns(2))
+        assertEquals(4, GalleryLogic.clampAlbumColumns(4))
+        assertEquals(4, GalleryLogic.clampAlbumColumns(9))
+        assertEquals(3, GalleryLogic.nextAlbumColumns(2))
+        assertEquals(4, GalleryLogic.nextAlbumColumns(3))
+        assertEquals(2, GalleryLogic.nextAlbumColumns(4))
+    }
+
+    @Test
     fun sortPhotos_newestAndOldestAndNameAndSize() {
         val a = photo(1, "beta.jpg", taken = 300L, size = 50L)
         val b = photo(2, "Alpha.jpg", taken = 100L, size = 500L)

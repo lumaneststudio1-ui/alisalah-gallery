@@ -19,6 +19,13 @@ object GalleryLogic {
         return if (c >= 6) 2 else c + 1
     }
 
+    fun clampAlbumColumns(columns: Int): Int = columns.coerceIn(2, 4)
+
+    fun nextAlbumColumns(current: Int): Int {
+        val c = clampAlbumColumns(current)
+        return if (c >= 4) 2 else c + 1
+    }
+
     fun sortPhotos(photos: List<PhotoItem>, mode: SortMode): List<PhotoItem> = when (mode) {
         SortMode.NEWEST -> photos.sortedByDescending { it.dateTakenMs }
         SortMode.OLDEST -> photos.sortedBy { it.dateTakenMs }

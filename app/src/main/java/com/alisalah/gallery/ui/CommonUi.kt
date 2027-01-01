@@ -1,12 +1,13 @@
 package com.alisalah.gallery.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,18 +41,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -62,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.alisalah.gallery.data.GalleryLogic
 import com.alisalah.gallery.data.PhotoItem
 import com.alisalah.gallery.image.ThumbnailLoader
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.TimeZone
 
 @Composable
@@ -77,7 +89,6 @@ fun rememberPhotoThumb(item: PhotoItem, sizePx: Int): Bitmap? {
     return bitmap
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoCell(
     photo: PhotoItem,
@@ -86,7 +97,6 @@ fun PhotoCell(
     selectionMode: Boolean,
     favorite: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bitmap = rememberPhotoThumb(photo, thumbSizePx)
@@ -95,7 +105,7 @@ fun PhotoCell(
             .aspectRatio(1f)
             .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
     ) {
         if (bitmap != null) {
             val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
@@ -170,6 +180,127 @@ fun PhotoCell(
     }
 }
 
+/** حالة مشتركة لتحديد مواضع خلايا الشبكة أثناء السحب. */
+private class GridDragState {
+    var container: LayoutCoordinates? = null
+    val bounds = HashMap<Long, Rect>()
+}
+
+private const val PINCH_STEP = 1.15f
+
+/** ضغطة مطولة على صورة ثم سحب الإصبع لتحديد بقية الصور (مثل معرض سامسونج). */
+private suspend fun PointerInputScope.detectLongPressDragSelect(
+    state: GridDragState,
+    photoForId: (Long) -> PhotoItem?,
+    onLongPress: (PhotoItem) -> Unit,
+    onDragOver: (PhotoItem) -> Unit
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val downId = down.id
+        val coords = state.container?.takeIf { it.isAttached } ?: return@awaitEachGesture
+        val downRoot = coords.localToRoot(down.position)
+        val hitId = state.bounds.entries.firstOrNull { it.value.contains(downRoot) }?.key
+        val hitPhoto = hitId?.let(photoForId) ?: return@awaitEachGesture
+
+        var early = false
+        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (!early) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressed = event.changes.filter { it.pressed }
+                val change = event.changes.firstOrNull { it.id == downId }
+                if (change == null || !change.pressed || pressed.size > 1 ||
+                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                ) {
+                    early = true
+                }
+            }
+        }
+        if (early) return@awaitEachGesture
+
+        onLongPress(hitPhoto)
+        var lastId: Long? = hitPhoto.id
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == downId } ?: break
+            if (!change.pressed) {
+                change.consume()
+                break
+            }
+            change.consume()
+            val root = state.container?.takeIf { it.isAttached }?.localToRoot(change.position) ?: continue
+            val id = state.bounds.entries.firstOrNull { it.value.contains(root) }?.key ?: continue
+            if (id != lastId) {
+                lastId = id
+                photoForId(id)?.let(onDragOver)
+            }
+        }
+    }
+}
+
+/** ضغط بإصبعين لتكبير/تصغير الشبكة: delta = -1 أعمدة أقل (صور أكبر)، +1 أعمدة أكثر. */
+internal suspend fun PointerInputScope.detectPinchToStepColumns(
+    onStep: (Int) -> Unit
+) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var pinching = false
+        var zoomAccum = 1f
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val pressed = event.changes.filter { it.pressed }
+            if (pressed.isEmpty()) {
+                if (pinching) event.changes.forEach { it.consume() }
+                break
+            }
+            if (pressed.size >= 2) {
+                if (!pinching) {
+                    pinching = true
+                    zoomAccum = 1f
+                }
+                val zoom = event.calculateZoom()
+                if (zoom.isFinite() && zoom > 0f) zoomAccum *= zoom
+                if (zoomAccum >= PINCH_STEP) {
+                    onStep(-1)
+                    zoomAccum = 1f
+                } else if (zoomAccum <= 1f / PINCH_STEP) {
+                    onStep(1)
+                    zoomAccum = 1f
+                }
+                event.changes.forEach { it.consume() }
+            } else if (pinching) {
+                event.changes.forEach { it.consume() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridPhotoCell(
+    photo: PhotoItem,
+    dragState: GridDragState,
+    thumbSizePx: Int,
+    selected: Boolean,
+    selectionMode: Boolean,
+    favorite: Boolean,
+    onClick: () -> Unit
+) {
+    DisposableEffect(photo.id, dragState) {
+        onDispose { dragState.bounds.remove(photo.id) }
+    }
+    PhotoCell(
+        photo = photo,
+        thumbSizePx = thumbSizePx,
+        selected = selected,
+        selectionMode = selectionMode,
+        favorite = favorite,
+        onClick = onClick,
+        modifier = Modifier.onGloballyPositioned { coords ->
+            dragState.bounds[photo.id] = coords.boundsInRoot()
+        }
+    )
+}
+
 @Composable
 fun PhotoGrid(
     photos: List<PhotoItem>,
@@ -181,78 +312,104 @@ fun PhotoGrid(
     groupedByDay: Boolean,
     onOpen: (Int) -> Unit,
     onToggleSelect: (PhotoItem) -> Unit,
+    onLongPressSelect: (PhotoItem) -> Unit,
+    onDragSelect: (PhotoItem) -> Unit,
+    onStepColumns: (Int) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 12.dp)
 ) {
-    if (groupedByDay) {
-        val now = remember { System.currentTimeMillis() }
-        val groups = remember(photos) {
-            val tz = TimeZone.getDefault()
-            val map = LinkedHashMap<Long, MutableList<IndexedValue<PhotoItem>>>()
-            photos.forEachIndexed { index, photo ->
-                val day = GalleryLogic.startOfDay(photo.dateTakenMs, tz)
-                map.getOrPut(day) { ArrayList() }.add(IndexedValue(index, photo))
+    val dragState = remember { GridDragState() }
+    val photoById = remember(photos) { photos.associateBy { it.id } }
+    val photoByIdState = rememberUpdatedState(photoById)
+    val longPressState = rememberUpdatedState(onLongPressSelect)
+    val dragSelectState = rememberUpdatedState(onDragSelect)
+    val stepColumnsState = rememberUpdatedState(onStepColumns)
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { dragState.container = it }
+            .pointerInput(dragState) {
+                detectLongPressDragSelect(
+                    state = dragState,
+                    photoForId = { photoByIdState.value[it] },
+                    onLongPress = { longPressState.value(it) },
+                    onDragOver = { dragSelectState.value(it) }
+                )
             }
-            map.entries.map { it.key to it.value }
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            modifier = modifier,
-            contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            groups.forEach { (day, list) ->
-                item(key = "header_$day", span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = GalleryLogic.dayLabel(day, now),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 6.dp)
-                    )
+            .pointerInput(Unit) {
+                detectPinchToStepColumns { delta -> stepColumnsState.value(delta) }
+            }
+    ) {
+        if (groupedByDay) {
+            val now = remember { System.currentTimeMillis() }
+            val groups = remember(photos) {
+                val tz = TimeZone.getDefault()
+                val map = LinkedHashMap<Long, MutableList<IndexedValue<PhotoItem>>>()
+                photos.forEachIndexed { index, photo ->
+                    val day = GalleryLogic.startOfDay(photo.dateTakenMs, tz)
+                    map.getOrPut(day) { ArrayList() }.add(IndexedValue(index, photo))
                 }
-                items(
-                    items = list,
-                    key = { it.value.id }
-                ) { indexed ->
-                    val photo = indexed.value
-                    PhotoCell(
+                map.entries.map { it.key to it.value }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                groups.forEach { (day, list) ->
+                    item(key = "header_$day", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = GalleryLogic.dayLabel(day, now),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 6.dp)
+                        )
+                    }
+                    items(
+                        items = list,
+                        key = { it.value.id }
+                    ) { indexed ->
+                        val photo = indexed.value
+                        GridPhotoCell(
+                            photo = photo,
+                            dragState = dragState,
+                            thumbSizePx = thumbSizePx,
+                            selected = photo.id in selectedIds,
+                            selectionMode = selectionMode,
+                            favorite = photo.id.toString() in favorites,
+                            onClick = {
+                                if (selectionMode) onToggleSelect(photo) else onOpen(indexed.index)
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                itemsIndexed(
+                    items = photos,
+                    key = { _, photo -> photo.id }
+                ) { index, photo ->
+                    GridPhotoCell(
                         photo = photo,
+                        dragState = dragState,
                         thumbSizePx = thumbSizePx,
                         selected = photo.id in selectedIds,
                         selectionMode = selectionMode,
                         favorite = photo.id.toString() in favorites,
                         onClick = {
-                            if (selectionMode) onToggleSelect(photo) else onOpen(indexed.index)
-                        },
-                        onLongClick = { onToggleSelect(photo) }
+                            if (selectionMode) onToggleSelect(photo) else onOpen(index)
+                        }
                     )
                 }
-            }
-        }
-    } else {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            modifier = modifier,
-            contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            itemsIndexed(
-                items = photos,
-                key = { _, photo -> photo.id }
-            ) { index, photo ->
-                PhotoCell(
-                    photo = photo,
-                    thumbSizePx = thumbSizePx,
-                    selected = photo.id in selectedIds,
-                    selectionMode = selectionMode,
-                    favorite = photo.id.toString() in favorites,
-                    onClick = {
-                        if (selectionMode) onToggleSelect(photo) else onOpen(index)
-                    },
-                    onLongClick = { onToggleSelect(photo) }
-                )
             }
         }
     }

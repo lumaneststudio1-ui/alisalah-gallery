@@ -27,9 +27,25 @@ class GalleryPrefs(context: Context) {
         prefs.edit().putInt(KEY_COLUMNS, GalleryLogic.clampColumns(columns)).apply()
     }
 
+    fun albumColumns(): Int = GalleryLogic.clampAlbumColumns(prefs.getInt(KEY_ALBUM_COLUMNS, 2))
+
+    fun setAlbumColumns(columns: Int) {
+        prefs.edit().putInt(KEY_ALBUM_COLUMNS, GalleryLogic.clampAlbumColumns(columns)).apply()
+    }
+
+    fun themeMode(): ThemeMode =
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name) ?: "") }
+            .getOrDefault(ThemeMode.SYSTEM)
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+    }
+
     private companion object {
         const val KEY_FAVORITES = "favorites"
         const val KEY_SORT = "sort_mode"
         const val KEY_COLUMNS = "columns"
+        const val KEY_ALBUM_COLUMNS = "album_columns"
+        const val KEY_THEME = "theme_mode"
     }
 }

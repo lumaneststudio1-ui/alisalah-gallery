@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
@@ -61,6 +62,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -72,7 +74,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,8 +129,10 @@ fun GalleryScreen(
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
     var selectedTab by rememberSaveable { mutableStateOf(GalleryTab.PHOTOS) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selection by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -196,6 +203,7 @@ fun GalleryScreen(
 
     BackHandler(enabled = hasAccess != MediaAccess.NONE && !viewerOpen) {
         when {
+            settingsOpen -> settingsOpen = false
             selection.isNotEmpty() -> selection = emptySet()
             searchOpen -> {
                 searchOpen = false
@@ -220,6 +228,11 @@ fun GalleryScreen(
             PermissionGate(
                 onRequestPermission = onRequestPermission,
                 onOpenSettings = onOpenSettings
+            )
+        } else if (settingsOpen) {
+            SettingsScreen(
+                viewModel = viewModel,
+                onBack = { settingsOpen = false }
             )
         } else {
             val activeAlbum = activeAlbumId?.let { id -> state.albums.firstOrNull { it.id == id } }
@@ -255,6 +268,21 @@ fun GalleryScreen(
             }
             val toggleSelect: (PhotoItem) -> Unit = { photo ->
                 selection = if (photo.id in selection) selection - photo.id else selection + photo.id
+            }
+            val addToSelection: (PhotoItem) -> Unit = { photo ->
+                if (photo.id !in selection) selection = selection + photo.id
+            }
+            val longPressSelect: (PhotoItem) -> Unit = { photo ->
+                if (selection.isEmpty()) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                addToSelection(photo)
+            }
+            val stepPhotoColumns: (Int) -> Unit = { delta ->
+                viewModel.setColumns(GalleryLogic.clampColumns(state.columns + delta))
+            }
+            val stepAlbumColumns: (Int) -> Unit = { delta ->
+                viewModel.setAlbumColumns(GalleryLogic.clampAlbumColumns(state.albumColumns + delta))
             }
             val selectTab: (GalleryTab) -> Unit = { tab ->
                 if (tab != selectedTab || activeAlbumId != null) {
@@ -313,8 +341,15 @@ fun GalleryScreen(
                             sortMenuOpen = false
                         },
                         showSort = selectedTab != GalleryTab.ALBUMS,
-                        showColumns = selectedTab != GalleryTab.ALBUMS,
-                        onCycleColumns = { viewModel.setColumns(GalleryLogic.nextColumns(columns)) }
+                        showColumns = true,
+                        onCycleColumns = {
+                            if (selectedTab == GalleryTab.ALBUMS) {
+                                viewModel.setAlbumColumns(GalleryLogic.nextAlbumColumns(state.albumColumns))
+                            } else {
+                                viewModel.setColumns(GalleryLogic.nextColumns(columns))
+                            }
+                        },
+                        onOpenSettings = { settingsOpen = true }
                     )
                 }
 
@@ -362,6 +397,9 @@ fun GalleryScreen(
                                     groupedByDay = state.sortMode == SortMode.NEWEST || state.sortMode == SortMode.OLDEST,
                                     onOpen = { index -> openViewer(albumPhotos, index) },
                                     onToggleSelect = toggleSelect,
+                                    onLongPressSelect = longPressSelect,
+                                    onDragSelect = addToSelection,
+                                    onStepColumns = stepPhotoColumns,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .navigationBarsPadding()
@@ -373,6 +411,8 @@ fun GalleryScreen(
                             AlbumsContent(
                                 albums = state.albums,
                                 query = searchQuery,
+                                columns = state.albumColumns,
+                                onStepColumns = stepAlbumColumns,
                                 onOpenAlbum = { album ->
                                     activeAlbumId = album.id
                                     selection = emptySet()
@@ -402,6 +442,9 @@ fun GalleryScreen(
                                     groupedByDay = state.sortMode == SortMode.NEWEST || state.sortMode == SortMode.OLDEST,
                                     onOpen = { index -> openViewer(favoriteFiltered, index) },
                                     onToggleSelect = toggleSelect,
+                                    onLongPressSelect = longPressSelect,
+                                    onDragSelect = addToSelection,
+                                    onStepColumns = stepPhotoColumns,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -427,6 +470,9 @@ fun GalleryScreen(
                                     groupedByDay = state.sortMode == SortMode.NEWEST || state.sortMode == SortMode.OLDEST,
                                     onOpen = { index -> openViewer(timelinePhotos, index) },
                                     onToggleSelect = toggleSelect,
+                                    onLongPressSelect = longPressSelect,
+                                    onDragSelect = addToSelection,
+                                    onStepColumns = stepPhotoColumns,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -515,7 +561,8 @@ private fun RootTopBar(
     onSortMode: (SortMode) -> Unit,
     showSort: Boolean,
     showColumns: Boolean,
-    onCycleColumns: () -> Unit
+    onCycleColumns: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -642,6 +689,12 @@ private fun RootTopBar(
                     icon = Icons.Default.Search,
                     contentDescription = "بحث",
                     onClick = onToggleSearch
+                )
+                Spacer(Modifier.width(8.dp))
+                OneUiIconButton(
+                    icon = Icons.Default.Settings,
+                    contentDescription = "الإعدادات",
+                    onClick = onOpenSettings
                 )
             }
         }
@@ -868,6 +921,8 @@ private fun BottomTabItem(
 private fun AlbumsContent(
     albums: List<Album>,
     query: String,
+    columns: Int,
+    onStepColumns: (Int) -> Unit,
     onOpenAlbum: (Album) -> Unit
 ) {
     val filtered = remember(albums, query) {
@@ -885,34 +940,66 @@ private fun AlbumsContent(
         }
         return
     }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    val stepState = rememberUpdatedState(onStepColumns)
+    val gap = when {
+        columns >= 4 -> 8.dp
+        columns == 3 -> 10.dp
+        else -> 12.dp
+    }
+    val edge = if (columns >= 4) 10.dp else 12.dp
+    val coverSize = when {
+        columns >= 4 -> 256
+        columns == 3 -> 384
+        else -> 512
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectPinchToStepColumns { delta -> stepState.value(delta) }
+            }
     ) {
-        items(filtered, key = { it.id }) { album ->
-            AlbumCard(album = album, onClick = { onOpenAlbum(album) })
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = edge, end = edge, top = 8.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap + 4.dp)
+        ) {
+            items(filtered, key = { it.id }) { album ->
+                AlbumCard(
+                    album = album,
+                    coverSize = coverSize,
+                    compact = columns >= 4,
+                    onClick = { onOpenAlbum(album) }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AlbumCard(album: Album, onClick: () -> Unit) {
+private fun AlbumCard(
+    album: Album,
+    coverSize: Int,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
     val cover = album.cover
-    val bitmap = if (cover != null) rememberPhotoThumb(cover, 512) else null
+    val bitmap = if (cover != null) rememberPhotoThumb(cover, coverSize) else null
+    val corner = if (compact) 16.dp else 24.dp
+    val coverCorner = if (compact) 14.dp else 22.dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(corner))
             .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(coverCorner))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
@@ -929,36 +1016,37 @@ private fun AlbumCard(album: Album, onClick: () -> Unit) {
                     Icons.Default.Folder,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(42.dp)
+                    modifier = Modifier.size(if (compact) 28.dp else 42.dp)
                 )
             }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(8.dp)
+                    .padding(if (compact) 5.dp else 8.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
                 Text(
                     "${album.items.size}",
                     color = Color.White,
-                    fontSize = 11.sp,
+                    fontSize = if (compact) 10.sp else 11.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
         Text(
             album.name,
-            style = MaterialTheme.typography.titleSmall,
+            style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         Text(
-            "${album.items.size} صورة • ${GalleryLogic.formatBytes(album.totalSizeBytes)}",
+            if (compact) "${album.items.size} صورة"
+            else "${album.items.size} صورة • ${GalleryLogic.formatBytes(album.totalSizeBytes)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

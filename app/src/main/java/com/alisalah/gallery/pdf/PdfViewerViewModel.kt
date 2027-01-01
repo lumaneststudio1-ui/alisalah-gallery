@@ -60,8 +60,11 @@ class PdfViewerViewModel(application: Application) : AndroidViewModel(applicatio
                 loader = newLoader
                 _state.value = PdfUiState.Ready(fileName, newLoader)
             }.onFailure { error ->
-                val security = error is SecurityException || error.cause is SecurityException
+                val permissionDenied = error.isPermissionDenial() || (error.cause?.isPermissionDenial() == true)
+                val security = !permissionDenied &&
+                    (error is SecurityException || error.cause is SecurityException)
                 val message = when {
+                    permissionDenied -> "لا يمكن الوصول إلى الملف. تأكد من منح التطبيق صلاحية قراءة الملف."
                     security && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM ->
                         if (password != null) "كلمة المرور غير صحيحة" else "هذا الملف محمي بكلمة مرور"
                     security ->
@@ -92,4 +95,12 @@ class PdfViewerViewModel(application: Application) : AndroidViewModel(applicatio
         closeCurrentLoader()
         super.onCleared()
     }
+}
+
+/** خطأ صلاحيات من مزوّد المحتوى وليس ملفاً محمياً بكلمة مرور. */
+private fun Throwable.isPermissionDenial(): Boolean {
+    if (this !is SecurityException) return false
+    val text = message.orEmpty()
+    return text.contains("Permission Denial", ignoreCase = true) ||
+        (text.contains("permission", ignoreCase = true) && text.contains("requires", ignoreCase = true))
 }
