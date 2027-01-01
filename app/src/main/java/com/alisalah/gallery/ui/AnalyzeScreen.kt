@@ -189,7 +189,7 @@ private fun AnalyzeIntro(photoCount: Int, onStart: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "تحليل ذكي على جهازك بدون إنترنت: يكشف الصور المتشابهة والوجوه حتى تنظّف معرضك بسهولة.",
+            "تحليل ذكي على جهازك بدون إنترنت: يكشف الصور المتشابهة والوجوه. يبدأ تلقائياً في الخلفية وتُحفظ النتائج، لذا ستكون جاهزة فوراً في المرات القادمة.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -198,7 +198,7 @@ private fun AnalyzeIntro(photoCount: Int, onStart: () -> Unit) {
         if (photoCount > 0) {
             Spacer(Modifier.height(10.dp))
             Text(
-                "سيتم فحص $photoCount صورة على جهازك، وقد يستغرق التحليل بعض الوقت. يمكنك إلغاؤه في أي لحظة.",
+                "سيتم فحص $photoCount صورة لأول مرة فقط، ثم تُحلَّل الصور الجديدة وحدها لاحقاً. يمكنك إلغاء التحليل في أي لحظة.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -294,6 +294,13 @@ private fun AnalyzeProgress(analysis: AnalysisState.Running, onCancel: () -> Uni
             "${analysis.done} من ${analysis.total} صورة",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            "يتم التحليل في الخلفية، ويمكنك متابعة استخدام المعرض أثناء ذلك. النتائج تُحفظ تلقائياً.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
         Spacer(Modifier.height(18.dp))
         TextButton(onClick = onCancel) {

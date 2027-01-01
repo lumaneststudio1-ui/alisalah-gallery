@@ -67,6 +67,26 @@ enum class SortMode(val labelAr: String) {
     SIZE("الأكبر حجماً")
 }
 
+/** تصنيفات ذكية سريعة لتصفية الصور في تبويب الصور (مثل معرض سامسونج). */
+enum class SmartCategory(val labelAr: String) {
+    ALL("الكل"),
+    CAMERA("الكاميرا"),
+    SCREENSHOTS("لقطات الشاشة"),
+    DOWNLOADS("التنزيلات"),
+    WHATSAPP("واتساب"),
+    EDITED("معدّلة")
+}
+
+/** قصة: صور يوم واحد (٣ صور فأكثر) تُعرض تلقائياً كعرض شرائح. */
+data class Story(
+    val id: String,
+    val title: String,
+    val dateMs: Long,
+    val items: List<PhotoItem>
+) {
+    val cover: PhotoItem? get() = items.firstOrNull()
+}
+
 data class Album(
     val id: String,
     val name: String,

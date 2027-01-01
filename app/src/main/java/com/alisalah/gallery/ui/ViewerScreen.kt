@@ -99,19 +99,20 @@ fun ViewerScreen(
     onClose: () -> Unit,
     onToggleFavorite: (PhotoItem) -> Unit,
     onPhotoDeleted: (PhotoItem) -> Unit,
-    onPhotoSaved: () -> Unit = {}
+    onPhotoSaved: () -> Unit = {},
+    autoSlideshow: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val safeInitial = initialIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitial) { photos.size }
 
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(!autoSlideshow) }
     var menuOpen by remember { mutableStateOf(false) }
     var infoOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<PhotoItem?>(null) }
     var editTarget by remember { mutableStateOf<PhotoItem?>(null) }
-    var slideshow by remember { mutableStateOf(false) }
+    var slideshow by remember { mutableStateOf(autoSlideshow) }
 
     val currentPhoto = photos.getOrNull(pagerState.currentPage.coerceIn(0, (photos.size - 1).coerceAtLeast(0)))
 

@@ -28,9 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -71,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -89,7 +94,9 @@ import com.alisalah.gallery.MediaAccess
 import com.alisalah.gallery.data.Album
 import com.alisalah.gallery.data.GalleryLogic
 import com.alisalah.gallery.data.PhotoItem
+import com.alisalah.gallery.data.SmartCategory
 import com.alisalah.gallery.data.SortMode
+import com.alisalah.gallery.data.Story
 import com.alisalah.gallery.image.ThumbnailLoader
 import com.alisalah.gallery.root.RootMediaCache
 import com.alisalah.gallery.root.RootShell
@@ -151,6 +158,9 @@ fun GalleryScreen(
     var viewerOpen by remember { mutableStateOf(false) }
     var viewerList by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var viewerIndex by remember { mutableStateOf(0) }
+    var viewerSlideshow by remember { mutableStateOf(false) }
+    var categoryKey by rememberSaveable { mutableStateOf(SmartCategory.ALL.name) }
+    val smartCategory = SmartCategory.entries.firstOrNull { it.name == categoryKey } ?: SmartCategory.ALL
 
     LaunchedEffect(Unit) {
         ThumbnailLoader.trimDisk(context)
@@ -283,8 +293,12 @@ fun GalleryScreen(
                     state.sortMode
                 )
             }
-            val timelinePhotos = filterPhotos(state.photos, searchQuery)
+            val categoryPhotos = remember(state.photos, smartCategory) {
+                GalleryLogic.filterByCategory(state.photos, smartCategory)
+            }
+            val timelinePhotos = filterPhotos(categoryPhotos, searchQuery)
             val favoriteFiltered = filterPhotos(favoritePhotos, searchQuery)
+            val stories = remember(state.photos) { GalleryLogic.buildStories(state.photos) }
             val sortedAlbumPhotos = remember(activeAlbum?.items, state.sortMode) {
                 activeAlbum?.let { GalleryLogic.sortPhotos(it.items, state.sortMode) } ?: emptyList()
             }
@@ -304,6 +318,15 @@ fun GalleryScreen(
                 if (list.isNotEmpty()) {
                     viewerList = list
                     viewerIndex = index.coerceIn(0, list.lastIndex)
+                    viewerSlideshow = false
+                    viewerOpen = true
+                }
+            }
+            val openStory: (Story) -> Unit = { story ->
+                if (story.items.isNotEmpty()) {
+                    viewerList = story.items
+                    viewerIndex = 0
+                    viewerSlideshow = true
                     viewerOpen = true
                 }
             }
@@ -404,6 +427,15 @@ fun GalleryScreen(
                     )
                 }
 
+                if (selectedTab == GalleryTab.PHOTOS && activeAlbum == null &&
+                    !selectionMode && !searchOpen && state.photos.isNotEmpty()
+                ) {
+                    SmartCategoryRow(
+                        selected = smartCategory,
+                        onSelect = { categoryKey = it.name }
+                    )
+                }
+
                 if (hasAccess == MediaAccess.PARTIAL && !selectionMode) {
                     PartialAccessBanner(onAllowAll = onRequestPermission)
                 }
@@ -461,6 +493,7 @@ fun GalleryScreen(
                         selectedTab == GalleryTab.ALBUMS -> {
                             AlbumsContent(
                                 albums = state.albums,
+                                stories = stories,
                                 query = searchQuery,
                                 columns = state.albumColumns,
                                 onStepColumns = stepAlbumColumns,
@@ -469,7 +502,8 @@ fun GalleryScreen(
                                     selection = emptySet()
                                     searchOpen = false
                                     searchQuery = ""
-                                }
+                                },
+                                onOpenStory = openStory
                             )
                         }
 
@@ -516,8 +550,16 @@ fun GalleryScreen(
                             if (timelinePhotos.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     EmptyState(
-                                        title = if (searchQuery.isBlank()) "لا توجد صور على الجهاز" else "لا توجد نتائج",
-                                        subtitle = if (searchQuery.isBlank()) "التقط بعض الصور أو انسخها إلى هاتفك لتظهر هنا." else null,
+                                        title = when {
+                                            searchQuery.isNotBlank() -> "لا توجد نتائج"
+                                            smartCategory != SmartCategory.ALL -> "لا توجد صور في «${smartCategory.labelAr}»"
+                                            else -> "لا توجد صور على الجهاز"
+                                        },
+                                        subtitle = when {
+                                            searchQuery.isNotBlank() -> null
+                                            smartCategory != SmartCategory.ALL -> "اختر تصنيفاً آخر أو «الكل» لعرض جميع الصور."
+                                            else -> "التقط بعض الصور أو انسخها إلى هاتفك لتظهر هنا."
+                                        },
                                         icon = Icons.Default.PhotoLibrary
                                     )
                                 }
@@ -556,7 +598,11 @@ fun GalleryScreen(
                 photos = viewerList,
                 initialIndex = viewerIndex,
                 favorites = state.favorites,
-                onClose = { viewerOpen = false },
+                autoSlideshow = viewerSlideshow,
+                onClose = {
+                    viewerOpen = false
+                    viewerSlideshow = false
+                },
                 onToggleFavorite = { viewModel.toggleFavorite(it.id) },
                 onPhotoDeleted = { photo ->
                     viewerList = viewerList.filterNot { it.id == photo.id }
@@ -991,62 +1037,199 @@ private fun BottomTabItem(
 }
 
 @Composable
+private fun SmartCategoryRow(
+    selected: SmartCategory,
+    onSelect: (SmartCategory) -> Unit
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        lazyRowItems(SmartCategory.entries, key = { it.name }) { category ->
+            val active = category == selected
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (active) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    .clickable { onSelect(category) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    category.labelAr,
+                    color = if (active) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlbumsContent(
     albums: List<Album>,
+    stories: List<Story>,
     query: String,
     columns: Int,
     onStepColumns: (Int) -> Unit,
-    onOpenAlbum: (Album) -> Unit
+    onOpenAlbum: (Album) -> Unit,
+    onOpenStory: (Story) -> Unit
 ) {
     val filtered = remember(albums, query) {
         val q = query.trim()
         if (q.isEmpty()) albums
         else albums.filter { it.name.contains(q, ignoreCase = true) }
     }
-    if (filtered.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EmptyState(
-                title = if (query.isBlank()) "لا توجد ألبومات بعد" else "لا توجد نتائج",
-                subtitle = if (query.isBlank()) "ستظهر مجلدات صورك تلقائياً هنا." else null,
-                icon = Icons.Default.Folder
+    val showStories = query.isBlank() && stories.isNotEmpty()
+    Column(Modifier.fillMaxSize()) {
+        if (showStories) {
+            SectionHeader(
+                title = "قصص",
+                subtitle = "لحظاتك المجمّعة تلقائياً — اضغط لتشغيل العرض"
             )
-        }
-        return
-    }
-    val stepState = rememberUpdatedState(onStepColumns)
-    val gap = when {
-        columns >= 4 -> 8.dp
-        columns == 3 -> 10.dp
-        else -> 12.dp
-    }
-    val edge = if (columns >= 4) 10.dp else 12.dp
-    val coverSize = when {
-        columns >= 4 -> 256
-        columns == 3 -> 384
-        else -> 512
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectPinchToStepColumns { delta -> stepState.value(delta) }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                lazyRowItems(stories, key = { it.id }) { story ->
+                    StoryCard(story = story, onClick = { onOpenStory(story) })
+                }
             }
-    ) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = edge, end = edge, top = 8.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(gap + 4.dp)
-        ) {
-            items(filtered, key = { it.id }) { album ->
-                AlbumCard(
-                    album = album,
-                    coverSize = coverSize,
-                    compact = columns >= 4,
-                    onClick = { onOpenAlbum(album) }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (filtered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                EmptyState(
+                    title = if (query.isBlank()) "لا توجد ألبومات بعد" else "لا توجد نتائج",
+                    subtitle = if (query.isBlank()) "ستظهر مجلدات صورك تلقائياً هنا." else null,
+                    icon = Icons.Default.Folder
                 )
             }
+            return@Column
+        }
+        val stepState = rememberUpdatedState(onStepColumns)
+        val gap = when {
+            columns >= 4 -> 8.dp
+            columns == 3 -> 10.dp
+            else -> 12.dp
+        }
+        val edge = if (columns >= 4) 10.dp else 12.dp
+        val coverSize = when {
+            columns >= 4 -> 256
+            columns == 3 -> 384
+            else -> 512
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    detectPinchToStepColumns { delta -> stepState.value(delta) }
+                }
+        ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = edge, end = edge, top = 8.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(gap + 4.dp)
+            ) {
+                items(filtered, key = { it.id }) { album ->
+                    AlbumCard(
+                        album = album,
+                        coverSize = coverSize,
+                        compact = columns >= 4,
+                        onClick = { onOpenAlbum(album) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryCard(story: Story, onClick: () -> Unit) {
+    val cover = story.cover
+    val bitmap = if (cover != null) rememberPhotoThumb(cover, 256) else null
+    Box(
+        modifier = Modifier
+            .width(148.dp)
+            .height(196.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = remember(bitmap) { bitmap.asImageBitmap() },
+                contentDescription = story.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                Icons.Default.PhotoLibrary,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(34.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp)
+        ) {
+            Text(
+                story.title,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${story.items.size} صور",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 11.sp
+            )
         }
     }
 }
