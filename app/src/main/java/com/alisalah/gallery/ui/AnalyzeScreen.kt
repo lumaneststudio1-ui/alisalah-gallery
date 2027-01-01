@@ -71,6 +71,7 @@ import com.alisalah.gallery.data.PhotoItem
 @Composable
 fun AnalyzeScreen(
     analysis: AnalysisState,
+    photoCount: Int = 0,
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onOpen: (List<PhotoItem>, Int) -> Unit,
@@ -96,7 +97,7 @@ fun AnalyzeScreen(
 
     Column(modifier.fillMaxSize()) {
         when (analysis) {
-            is AnalysisState.Idle -> AnalyzeIntro(onStart = onStart)
+            is AnalysisState.Idle -> AnalyzeIntro(photoCount = photoCount, onStart = onStart)
             is AnalysisState.Running -> AnalyzeProgress(analysis = analysis, onCancel = onCancel)
             is AnalysisState.Error -> AnalyzeError(message = analysis.message, onRetry = onStart)
             is AnalysisState.Done -> {
@@ -157,7 +158,7 @@ fun AnalyzeScreen(
 }
 
 @Composable
-private fun AnalyzeIntro(onStart: () -> Unit) {
+private fun AnalyzeIntro(photoCount: Int, onStart: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -194,6 +195,16 @@ private fun AnalyzeIntro(onStart: () -> Unit) {
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 8.dp)
         )
+        if (photoCount > 0) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "سيتم فحص $photoCount صورة على جهازك، وقد يستغرق التحليل بعض الوقت. يمكنك إلغاؤه في أي لحظة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
         Spacer(Modifier.height(22.dp))
         AnalyzeFeatureCard(
             icon = Icons.Default.AutoAwesome,

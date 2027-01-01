@@ -52,6 +52,18 @@ object ThumbnailLoader {
 
     fun peek(item: PhotoItem, sizePx: Int): Bitmap? = memory.get(key(item, sizePx))
 
+    /** تحميل مؤقت للتحليل: لا يكتب شيئاً على كاش القرص حتى لا يمتلئ التخزين بآلاف الصور. */
+    suspend fun loadTransient(context: Context, item: PhotoItem, sizePx: Int): Bitmap? =
+        withContext(io) {
+            val app = context.applicationContext
+            memory.get(key(item, sizePx))?.let { return@withContext it }
+            if (item.isRootFile) {
+                loadFromRoot(app, item, sizePx)
+            } else {
+                loadFromResolver(app, item, sizePx)
+            }
+        }
+
     suspend fun load(context: Context, item: PhotoItem, sizePx: Int): Bitmap? = withContext(io) {
         val app = context.applicationContext
         val cacheKey = key(item, sizePx)

@@ -19,7 +19,7 @@ object PhotoAnalyzer {
         index: Int,
         thumbSize: Int = 160
     ): PhotoFingerprint? = withContext(Dispatchers.Default) {
-        val bmp = ThumbnailLoader.load(context, photo, thumbSize) ?: return@withContext null
+        val bmp = ThumbnailLoader.loadTransient(context, photo, thumbSize) ?: return@withContext null
         runCatching {
             val small = Bitmap.createScaledBitmap(bmp, 9, 8, true)
             val pixels = IntArray(81)
@@ -67,7 +67,7 @@ object PhotoAnalyzer {
         photo: PhotoItem,
         thumbSize: Int = 480
     ): List<FaceBox>? = withContext(Dispatchers.Default) {
-        val bmp = ThumbnailLoader.load(context, photo, thumbSize) ?: return@withContext null
+        val bmp = ThumbnailLoader.loadTransient(context, photo, thumbSize) ?: return@withContext null
         runCatching {
             val longest = maxOf(bmp.width, bmp.height)
             val work = if (longest > thumbSize) {

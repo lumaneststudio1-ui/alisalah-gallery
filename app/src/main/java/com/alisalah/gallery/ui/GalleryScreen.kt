@@ -156,14 +156,6 @@ fun GalleryScreen(
         ThumbnailLoader.trimDisk(context)
     }
 
-    LaunchedEffect(selectedTab, activeAlbumId, state.photos.size) {
-        if (selectedTab == GalleryTab.ANALYZE && activeAlbumId == null &&
-            analysis is AnalysisState.Idle && state.photos.isNotEmpty()
-        ) {
-            viewModel.startAnalysis()
-        }
-    }
-
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -512,6 +504,7 @@ fun GalleryScreen(
                         selectedTab == GalleryTab.ANALYZE -> {
                             AnalyzeScreen(
                                 analysis = analysis,
+                                photoCount = state.photos.size,
                                 onStart = { viewModel.startAnalysis() },
                                 onCancel = { viewModel.cancelAnalysis() },
                                 onOpen = { list, index -> openViewer(list, index) },
